@@ -101,6 +101,15 @@ jobs:
           persist-credentials: false
           submodules: recursive
 
+      - name: Checkout corrected packaging script
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: a275c5558f0fe4ac4552a65afc9e29dd0cefcd55
+          path: .schutz-build-fixes
+          sparse-checkout: .github/scripts/schutz360-sign-macos.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Verify release source
         run: |
           test "$(git rev-parse HEAD)" = 3305d60b38d74b004111fc3b452a76daacb9e2b4
@@ -329,7 +338,7 @@ jobs:
           esac
           xcrun lipo "$APP/Contents/MacOS/$EXE" -verify_arch "$ARCH"
           xcrun lipo "$APP/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS" -verify_arch "$ARCH"
-          python3 .github/scripts/schutz360-sign-macos.py "$APP"
+          python3 .schutz-build-fixes/.github/scripts/schutz360-sign-macos.py "$APP"
 
       - name: Create and verify recovery DMG
         shell: bash
@@ -372,10 +381,13 @@ jobs:
           set -euo pipefail
           test "$(cat dist/source-commit.txt)" = 3305d60b38d74b004111fc3b452a76daacb9e2b4
           test "$(gh api "repos/$GH_REPO/commits/v1.1.1" --jq .sha)" = 3305d60b38d74b004111fc3b452a76daacb9e2b4
-          gh release view v1.1.1 --json isDraft,assets > release.json
-          jq -e '.isDraft == true' release.json
+          gh release view v1.1.1 --json isDraft,assets,body > release.json
+          jq -e '.isDraft == false' release.json
           test -s dist/Schutz360-Support-macos-x64.dmg
           test ! -L dist/Schutz360-Support-macos-x64.dmg
           if ! jq -e '.assets[] | select(.name == "Schutz360-Support-macos-x64.dmg")' release.json >/dev/null; then
             gh release upload v1.1.1 dist/Schutz360-Support-macos-x64.dmg
           fi
+          gh release view v1.1.1 --json assets --jq '.assets[] | select(.name == "Schutz360-Support-macos-x64.dmg" and .size > 0) | .name' | grep -Fx Schutz360-Support-macos-x64.dmg
+          jq -r .body release.json | sed 's/Intel macOS (x64) is not yet included; Apple Silicon (ARM64) is available. The Intel installer will be added to this release after a successful recovery build./Intel macOS (x64) and Apple Silicon (ARM64) installers are both available./' > notes.md
+          gh release edit v1.1.1 --notes-file notes.md
