@@ -1,11 +1,19 @@
 name: Schutz360 Release
 on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/schutz360-release-version'
+  workflow_run:
+    workflows: ["Schutz360 Windows branded", "Schutz360 Windows ARM64", "Schutz360 Linux", "Schutz360 macOS", "Schutz360 Android"]
+    types: [completed]
+    branches: [master]
   workflow_dispatch:
     inputs:
       tag:
         description: "Existing release tag (e.g. v1.0.0)"
         required: true
-        default: "v1.0.0"
+        default: "v1.1.0"
         type: string
       platforms:
         description: "Comma-separated tested platforms; see workflow summary"
@@ -13,13 +21,15 @@ on:
         default: "windows-x64,windows-arm64,linux-x64,linux-arm64,macos-x64,macos-arm64,android-arm64,android-armv7,android-x86_64"
         type: string
       mode:
-        description: "Preview or upload approved builds to the selected release"
+        description: "Stage a draft, preview, upload tested files, or publish a complete tested draft"
         required: true
         default: preview
         type: choice
         options:
           - preview
           - upload-approved
+          - stage
+          - publish-approved
 permissions:
   contents: read
   actions: read
@@ -28,7 +38,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
-    if: github.repository == 'MerodicemDE/Schutz360-Support' && github.ref == 'refs/heads/master'
+    if: github.repository == 'MerodicemDE/Schutz360-Support' && github.ref == 'refs/heads/master' && (github.event_name != 'workflow_run' || (github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_branch == 'master' && (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -40,13 +50,49 @@ jobs:
       TAG: ${{ inputs.tag }}
       PLATFORMS: ${{ inputs.platforms }}
       MODE: ${{ inputs.mode }}
+      EVENT: ${{ github.event_name }}
+      TRIGGER_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
     steps:
       - name: Collect matching successful builds
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "::error::Invalid release tag"; exit 1; }
+          ALL_PLATFORMS="windows-x64,windows-arm64,linux-x64,linux-arm64,macos-x64,macos-arm64,android-arm64,android-armv7,android-x86_64"
+          if [[ "$EVENT" != workflow_dispatch ]]; then
+            [[ "$TRIGGER_SHA" =~ ^[0-9a-f]{40}$ ]]
+            if ! MARKER=$(gh api "repos/$GH_REPO/contents/.github/schutz360-release-version?ref=$TRIGGER_SHA" --jq .content 2>/dev/null); then
+              echo "No Schutz360 release marker at this source commit; skipping."
+              exit 0
+            fi
+            TAG=$(printf '%s' "$MARKER" | base64 --decode | tr -d '\r\n')
+            PLATFORMS="$ALL_PLATFORMS"
+            MODE=stage
+          fi
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid release tag"; exit 1; }
+          if [[ "$MODE" == stage && "$EVENT" != workflow_dispatch ]]; then
+            if ! EXISTING_SHA=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha 2>/dev/null); then
+              gh api -X POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$TRIGGER_SHA" >/dev/null
+              EXISTING_SHA="$TRIGGER_SHA"
+            fi
+            if [[ "$EXISTING_SHA" != "$TRIGGER_SHA" ]]; then
+              echo "Marker version belongs to a different commit; skipping to preserve existing release."
+              exit 0
+            fi
+            if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+              gh release create "$TAG" --repo "$GH_REPO" --verify-tag --draft --title "Schutz360 Support $TAG" --notes "Schutz360 branding update. Source: https://github.com/$GH_REPO/tree/$TAG (AGPL v3; recursive submodules and build scripts). Windows may be unsigned; macOS is not Apple-notarized. Publish only after functional tests."
+            fi
+          fi
           gh release view "$TAG" --repo "$GH_REPO" --json tagName,isDraft,isPrerelease,assets > release.json
+          if [[ "$MODE" == stage || "$MODE" == publish-approved ]]; then
+            if ! jq -e '.isDraft == true' release.json >/dev/null; then
+              echo "Release is already public; automatic draft collection cannot modify it."
+              if [[ "$MODE" == publish-approved ]]; then exit 1; fi
+              exit 0
+            fi
+          fi
+          if [[ "$MODE" == publish-approved ]]; then
+            PLATFORMS="$ALL_PLATFORMS"
+          fi
           SHA=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           echo "Release $TAG refers to $SHA"
@@ -106,7 +152,7 @@ jobs:
             if [[ "$recovery" == true ]]; then
               runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --branch master --limit 50 --json databaseId,headSha,conclusion)
             else
-              runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --commit "$SHA" --event workflow_dispatch --limit 50 --json databaseId,headSha,conclusion)
+              runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --commit "$SHA" --limit 50 --json databaseId,headSha,conclusion)
             fi
             run=""
             while IFS= read -r candidate; do
@@ -144,15 +190,24 @@ jobs:
             files+=("$target")
             echo "| $platform | $run | $file | Ready |" >> "$GITHUB_STEP_SUMMARY"
           done
-          if [[ "${#files[@]}" -eq 0 ]]; then
-            echo "No new eligible files; nothing was uploaded."
-            echo "No new eligible files." >> "$GITHUB_STEP_SUMMARY"
-            # Existing assets and unavailable builds are not errors.
-            exit 0
-          fi
-          if [[ "$MODE" == upload-approved ]]; then
-            gh release upload "$TAG" "${files[@]}" --repo "$GH_REPO"
-            echo "Approved files uploaded to the existing release." >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$MODE" == upload-approved || "$MODE" == stage ]]; then
+            if [[ "${#files[@]}" -gt 0 ]]; then
+              gh release upload "$TAG" "${files[@]}" --repo "$GH_REPO"
+              echo "Eligible files uploaded to the selected release." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "No new eligible files." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          elif [[ "$MODE" == publish-approved ]]; then
+            # Deliberately do not publish files that have not already been staged and tested.
+            expected=(Schutz360-Support.exe Schutz360-Support-arm64.exe Schutz360-Support-linux-x64.deb Schutz360-Support-linux-arm64.deb Schutz360-Support-macos-x64.dmg Schutz360-Support-macos-arm64.dmg Schutz360-Support-android-arm64.apk Schutz360-Support-android-armv7.apk Schutz360-Support-android-x86_64.apk)
+            for file in "${expected[@]}"; do
+              if ! jq -e --arg file "$file" '.assets[] | select(.name == $file and .size > 0)' release.json >/dev/null; then
+                echo "::error::Missing tested draft asset: $file"
+                exit 1
+              fi
+            done
+            gh release edit "$TAG" --repo "$GH_REPO" --draft=false --prerelease=false --latest
+            echo "Complete approved release published." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Preview only; no release files were changed." >> "$GITHUB_STEP_SUMMARY"
           fi
