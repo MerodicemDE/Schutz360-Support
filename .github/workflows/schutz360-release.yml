@@ -84,7 +84,8 @@ jobs:
               echo "| $platform | - | $file | Existing asset retained |" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
-            runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --commit "$SHA" --status completed --event workflow_dispatch --limit 50 --json databaseId,headSha,conclusion)
+            # Include active runs: successful architecture jobs can already have uploaded artifacts.
+            runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --commit "$SHA" --event workflow_dispatch --limit 50 --json databaseId,headSha,conclusion)
             run=""
             while IFS= read -r candidate; do
               [[ "$candidate" =~ ^[0-9]+$ ]] || continue
