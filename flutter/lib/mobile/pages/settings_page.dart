@@ -38,7 +38,7 @@ class SettingsPage extends StatefulWidget implements PageShape {
   State<SettingsPage> createState() => _SettingsState();
 }
 
-const url = 'https://rustdesk.com/';
+const url = 'https://support.schutz360.de/';
 
 enum KeepScreenOn {
   never,
@@ -1066,7 +1066,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 title: Text('${translate('Version')}: $version'),
                 value: Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('rustdesk.com',
+                  child: Text('support.schutz360.de',
                       style: TextStyle(
                         decoration: TextDecoration.underline,
                       )),
@@ -1096,6 +1096,21 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                   child: Text(_myId),
                 ),
                 leading: Icon(Icons.perm_identity)),
+            SettingsTile(
+              title: const Text('Open-Source-Lizenzen / Source code'),
+              leading: const Icon(Icons.info_outline),
+              onPressed: (context) => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: const Text('Schutz360 · AGPL v3'),
+                  content: SingleChildScrollView(child: schutz360LegalNotice(context)),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(context),
+                        child: Text(translate('Close'))),
+                  ],
+                ),
+              ),
+            ),
             SettingsTile(
               title: Text(translate("Privacy Statement")),
               onPressed: (context) =>
@@ -1207,22 +1222,23 @@ void showThemeSettings(OverlayDialogManager dialogManager) async {
 void showAbout(OverlayDialogManager dialogManager) {
   dialogManager.show((setState, close, context) {
     return CustomAlertDialog(
-      title: Text(translate('About RustDesk')),
-      content: Wrap(direction: Axis.vertical, spacing: 12, children: [
+      title: Text('Schutz360 · ${translate("About")}'),
+      content: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
         Text('Version: $version'),
+        schutz360LegalNotice(context),
         InkWell(
             onTap: () async {
-              const url = 'https://rustdesk.com/';
+              const url = 'https://support.schutz360.de/';
               await launchUrl(Uri.parse(url));
             },
             child: Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
-              child: Text('rustdesk.com',
+              child: Text('support.schutz360.de',
                   style: TextStyle(
                     decoration: TextDecoration.underline,
                   )),
             )),
-      ]),
+      ])),
       actions: [],
     );
   }, clickMaskDismiss: true, backDismiss: true);
