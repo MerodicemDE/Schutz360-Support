@@ -10,7 +10,7 @@ on:
       platforms:
         description: "Comma-separated tested platforms; see workflow summary"
         required: true
-        default: "windows-x64,windows-arm64,linux-x64,linux-arm64"
+        default: "windows-x64,windows-arm64,linux-x64,linux-arm64,macos-x64,macos-arm64,android-arm64,android-armv7,android-x86_64"
         type: string
       mode:
         description: "Preview or upload approved builds to the selected release"
@@ -67,15 +67,15 @@ jobs:
           for platform in "${platforms[@]}"; do
             platform=$(printf '%s' "$platform" | tr -d '[:space:]')
             case "$platform" in
-              windows-x64) workflow=schutz360-windows-branded.yml; artifact=Schutz360-Support-Windows-x64; file=Schutz360-Support.exe ;;
-              windows-arm64) workflow=schutz360-windows-arm64.yml; artifact=Schutz360-Support-Windows-arm64; file=Schutz360-Support-arm64.exe ;;
-              linux-x64) workflow=schutz360-linux.yml; artifact=Schutz360-Linux-x86_64; file=Schutz360-Support-linux-x64.deb ;;
-              linux-arm64) workflow=schutz360-linux.yml; artifact=Schutz360-Linux-aarch64; file=Schutz360-Support-linux-arm64.deb ;;
-              macos-x64) workflow=schutz360-macos.yml; artifact=Schutz360-macOS-x86_64-not-notarized; file=Schutz360-Support-macos-x64.dmg ;;
-              macos-arm64) workflow=schutz360-macos.yml; artifact=Schutz360-macOS-aarch64-not-notarized; file=Schutz360-Support-macos-arm64.dmg ;;
-              android-arm64) workflow=schutz360-android.yml; artifact=Schutz360-Android-aarch64; file=Schutz360-Support-android-arm64.apk ;;
-              android-armv7) workflow=schutz360-android.yml; artifact=Schutz360-Android-armv7; file=Schutz360-Support-android-armv7.apk ;;
-              android-x86_64) workflow=schutz360-android.yml; artifact=Schutz360-Android-x86_64; file=Schutz360-Support-android-x86_64.apk ;;
+              windows-x64) workflow=schutz360-windows-branded.yml; artifact=Schutz360-Support-Windows-x64; file=Schutz360-Support.exe; job='x86_64-pc-windows-msvc' ;;
+              windows-arm64) workflow=schutz360-windows-arm64.yml; artifact=Schutz360-Support-Windows-arm64; file=Schutz360-Support-arm64.exe; job='aarch64-pc-windows-msvc' ;;
+              linux-x64) workflow=schutz360-linux.yml; artifact=Schutz360-Linux-x86_64; file=Schutz360-Support-linux-x64.deb; job='build rustdesk linux x86_64-unknown-linux-gnu' ;;
+              linux-arm64) workflow=schutz360-linux.yml; artifact=Schutz360-Linux-aarch64; file=Schutz360-Support-linux-arm64.deb; job='build rustdesk linux aarch64-unknown-linux-gnu' ;;
+              macos-x64) workflow=schutz360-macos.yml; artifact=Schutz360-macOS-x86_64-not-notarized; file=Schutz360-Support-macos-x64.dmg; job='x86_64-apple-darwin' ;;
+              macos-arm64) workflow=schutz360-macos.yml; artifact=Schutz360-macOS-aarch64-not-notarized; file=Schutz360-Support-macos-arm64.dmg; job='aarch64-apple-darwin' ;;
+              android-arm64) workflow=schutz360-android.yml; artifact=Schutz360-Android-aarch64; file=Schutz360-Support-android-arm64.apk; job='build rustdesk android apk aarch64-linux-android' ;;
+              android-armv7) workflow=schutz360-android.yml; artifact=Schutz360-Android-armv7; file=Schutz360-Support-android-armv7.apk; job='build rustdesk android apk armv7-linux-androideabi' ;;
+              android-x86_64) workflow=schutz360-android.yml; artifact=Schutz360-Android-x86_64; file=Schutz360-Support-android-x86_64.apk; job='build rustdesk android apk x86_64-linux-android' ;;
               *) echo "::error::Unknown platform"; exit 1 ;;
             esac
             [[ -z "${seen[$platform]:-}" ]] || continue
@@ -84,19 +84,23 @@ jobs:
               echo "| $platform | - | $file | Existing asset retained |" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
-            runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --commit "$SHA" --status success --event workflow_dispatch --limit 50 --json databaseId,headSha,conclusion)
+            runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --commit "$SHA" --status completed --event workflow_dispatch --limit 50 --json databaseId,headSha,conclusion)
             run=""
             while IFS= read -r candidate; do
               [[ "$candidate" =~ ^[0-9]+$ ]] || continue
+              jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$candidate/jobs?filter=latest&per_page=100" --jq '.jobs[]')
+              if ! jq -s -e --arg job "$job" 'any(.[]; .name == $job and .conclusion == "success")' <<< "$jobs" >/dev/null; then
+                continue
+              fi
               artifacts=$(gh api "repos/$GH_REPO/actions/runs/$candidate/artifacts?per_page=100")
               if jq -e --arg name "$artifact" '.artifacts[] | select(.name == $name and .expired == false)' <<< "$artifacts" >/dev/null; then
                 run="$candidate"
                 break
               fi
-            done < <(jq -r --arg sha "$SHA" '.[] | select(.headSha == $sha and .conclusion == "success") | .databaseId' <<< "$runs")
+            done < <(jq -r --arg sha "$SHA" '.[] | select(.headSha == $sha) | .databaseId' <<< "$runs")
             if [[ -z "$run" ]]; then
               echo "::warning::No successful matching artifact for $platform"
-              echo "| $platform | - | $file | No successful artifact for release commit |" >> "$GITHUB_STEP_SUMMARY"
+              echo "| $platform | - | $file | No successful architecture job and artifact for release commit |" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
             mkdir -p "dist/$platform"
@@ -113,7 +117,7 @@ jobs:
           if [[ "${#files[@]}" -eq 0 ]]; then
             echo "No new eligible files; nothing was uploaded."
             echo "No new eligible files." >> "$GITHUB_STEP_SUMMARY"
-            if [[ "$MODE" == upload-approved ]]; then exit 1; fi
+            # Existing assets and unavailable builds are not errors.
             exit 0
           fi
           if [[ "$MODE" == upload-approved ]]; then
