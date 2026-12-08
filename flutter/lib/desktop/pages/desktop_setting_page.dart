@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/widgets/schutz360_update.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -2699,6 +2700,7 @@ class _AboutState extends State<_About> {
                   ],
                 )),
               ).marginSymmetric(vertical: 4.0),
+              const Schutz360UpdatePanel(),
               schutz360LegalNotice(context),
             ],
           ).marginOnly(left: _kContentHMargin)
