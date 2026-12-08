@@ -1063,7 +1063,7 @@ class _SettingsState extends State<SettingsPage> with WidgetsBindingObserver {
                 onPressed: (context) async {
                   await launchUrl(Uri.parse(url));
                 },
-                title: Text('${translate('Version')}: $version'),
+                title: Text('${translate('Version')}: Schutz360 $schutz360ReleaseVersion ($version)'),
                 value: Padding(
                   padding: EdgeInsets.symmetric(vertical: 8),
                   child: Text('support.schutz360.de',
@@ -1224,7 +1224,7 @@ void showAbout(OverlayDialogManager dialogManager) {
     return CustomAlertDialog(
       title: Text('Schutz360 · ${translate("About")}'),
       content: SingleChildScrollView(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text('Version: $version'),
+        Text('Version: Schutz360 $schutz360ReleaseVersion ($version)'),
         schutz360LegalNotice(context),
         InkWell(
             onTap: () async {
