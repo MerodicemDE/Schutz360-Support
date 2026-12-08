@@ -1,0 +1,35 @@
+name: Schutz360 publish approved v1.1.1 (eight clients)
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/schutz360-publish-v1.1.1.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: schutz360-release
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'MerodicemDE/Schutz360-Support' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Publish explicitly approved existing assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/v1.1.1" --jq .sha)" = 3305d60b38d74b004111fc3b452a76daacb9e2b4
+          gh release view v1.1.1 --json isDraft,assets,body > release.json
+          for file in Schutz360-Support.exe Schutz360-Support-arm64.exe Schutz360-Support-linux-x64.deb Schutz360-Support-linux-arm64.deb Schutz360-Support-macos-arm64.dmg Schutz360-Support-android-arm64.apk Schutz360-Support-android-armv7.apk Schutz360-Support-android-x86_64.apk; do
+            jq -e --arg file "$file" '.assets[] | select(.name == $file and .size > 0 and .state == "uploaded")' release.json >/dev/null
+          done
+          if jq -e '.isDraft == true' release.json >/dev/null; then
+            jq -r .body release.json > notes.md
+            printf '\n\nIntel macOS (x64) is not yet included; Apple Silicon (ARM64) is available. The Intel installer will be added to this release after a successful recovery build.\n' >> notes.md
+            gh release edit v1.1.1 --notes-file notes.md --draft=false --prerelease=false --latest
+          fi
+          gh release view v1.1.1 --json isDraft,tagName,assets --jq '{tagName,isDraft,assets:[.assets[].name]}'
