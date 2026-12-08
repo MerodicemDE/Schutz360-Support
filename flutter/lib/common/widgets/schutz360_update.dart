@@ -11,6 +11,26 @@ import '../../models/platform_model.dart';
 const _api = 'https://api.github.com/repos/MerodicemDE/Schutz360-Support/releases/latest';
 const _prefix = 'https://github.com/MerodicemDE/Schutz360-Support/releases/tag/';
 const _disable = 'schutz360-disable-update-check';
+const _downloadPrefix = 'https://github.com/MerodicemDE/Schutz360-Support/releases/download/';
+const _platformAssets = <TargetPlatform, Map<String, String>>{
+  TargetPlatform.windows: {'x64': 'Schutz360-Support.exe', 'ARM64': 'Schutz360-Support-arm64.exe'},
+  TargetPlatform.macOS: {'Apple Silicon (ARM64)': 'Schutz360-Support-macos-arm64.dmg', 'Intel (x64)': 'Schutz360-Support-macos-x64.dmg'},
+  TargetPlatform.linux: {'x64': 'Schutz360-Support-linux-x64.deb', 'ARM64': 'Schutz360-Support-linux-arm64.deb'},
+  TargetPlatform.android: {'ARM64': 'Schutz360-Support-android-arm64.apk', 'ARMv7': 'Schutz360-Support-android-armv7.apk', 'x64': 'Schutz360-Support-android-x86_64.apk'},
+};
+Set<String> schutz360ReleaseAssets(Map<String, dynamic> data, String tag) {
+  final assets = data['assets'];
+  if (assets is! List) return {};
+  final allowed = _platformAssets.values.expand((m) => m.values).toSet();
+  return {
+    for (final a in assets)
+      if (a is Map<String, dynamic> && a['name'] is String &&
+          allowed.contains(a['name']) && a['state'] == 'uploaded' &&
+          a['size'] is int && (a['size'] as int) > 0 &&
+          a['browser_download_url'] == _downloadPrefix + tag + '/' + (a['name'] as String))
+        a['name'] as String
+  };
+}
 List<int>? schutz360VersionParts(String tag) {
   final m = RegExp(r'^v(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$').firstMatch(tag);
   return m == null ? null : [for (var i = 1; i <= 3; i++) int.parse(m.group(i)!)];
@@ -30,8 +50,9 @@ String? schutz360ReadLatestTag(Object? data, String installed) {
   return tag;
 }
 class _UpdateState {
-  const _UpdateState({this.tag, this.busy = false, this.checked = false, this.failed = false});
+  const _UpdateState({this.tag, this.busy = false, this.checked = false, this.failed = false, this.assets = const <String>{}});
   final String? tag;
+  final Set<String> assets;
   final bool busy, checked, failed;
 }
 final _state = ValueNotifier<_UpdateState>(const _UpdateState());
@@ -66,7 +87,9 @@ Future<void> _check({bool manual = false}) async {
         data['html_url'] != _prefix + (data['tag_name'] as String)) {
       throw StateError('Unexpected release response');
     }
-    _state.value = _UpdateState(tag: schutz360ReadLatestTag(data, schutz360ReleaseVersion), checked: true);
+    final tag = schutz360ReadLatestTag(data, schutz360ReleaseVersion);
+    _state.value = _UpdateState(tag: tag, checked: true,
+      assets: tag == null ? const <String>{} : schutz360ReleaseAssets(data, tag));
   } catch (_) {
     _state.value = const _UpdateState(failed: true);
   } finally {
@@ -124,6 +147,7 @@ class _Schutz360UpdatePanelState extends State<Schutz360UpdatePanel> {
                     await bind.mainSetLocalOption(key: _disable, value: value ? 'N' : 'Y');
                     if (!mounted) return;
                     setState(() {});
+                    _state.value = const _UpdateState();
                     if (value) unawaited(_check(manual: true));
                   },
                 ),
@@ -131,15 +155,35 @@ class _Schutz360UpdatePanelState extends State<Schutz360UpdatePanel> {
                 Text(tr('Schutz360 $tag verfügbar', 'Schutz360 $tag available'),
                   style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 4),
-                Text(tr('Installation nach Ihrer Bestätigung.', 'Installation requires your confirmation.')),
+                Text(tr('Bitte laufende Fernwartung beenden und das Update anschließend installieren.', 'Finish any remote session before installing the update.')),
                 TextButton.icon(
                   icon: const Icon(Icons.download),
                   label: Text(tr('Update herunterladen', 'Download update')),
                   onPressed: () async {
-                    final ok = await launchUrl(Uri.parse('$_prefix$tag'), mode: LaunchMode.externalApplication);
+                    final choices = (_platformAssets[defaultTargetPlatform] ?? const <String, String>{})
+                      .entries.where((e) => state.assets.contains(e.value)).toList();
+                    if (choices.isEmpty) {
+                      await launchUrl(Uri.parse('$_prefix$tag'), mode: LaunchMode.externalApplication);
+                      return;
+                    }
+                    final file = await showDialog<String>(
+                      context: context,
+                      builder: (context) => SimpleDialog(
+                        title: Text(tr('Passende Architektur auswählen', 'Select your architecture')),
+                        children: [
+                          for (final e in choices)
+                            SimpleDialogOption(
+                              onPressed: () => Navigator.pop(context, e.value),
+                              child: Text(e.key),
+                            ),
+                        ],
+                      ),
+                    );
+                    if (file == null || !context.mounted) return;
+                    final ok = await launchUrl(Uri.parse('$_downloadPrefix$tag/$file'), mode: LaunchMode.externalApplication);
                     if (!ok && context.mounted) {
                       ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
-                        content: Text(tr('Downloadseite konnte nicht geöffnet werden.', 'Could not open the download page.'))));
+                        content: Text(tr('Download konnte nicht geöffnet werden.', 'Could not open the download.'))));
                     }
                   },
                 ),
