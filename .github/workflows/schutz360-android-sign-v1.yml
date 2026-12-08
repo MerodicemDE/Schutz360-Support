@@ -1,0 +1,80 @@
+name: Schutz360 Android signing v1.0.0
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  sign:
+    name: sign-android-${{ matrix.arch }}
+    if: github.repository == 'MerodicemDE/Schutz360-Support' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            artifact: Schutz360-Android-aarch64
+          - arch: armv7
+            artifact: Schutz360-Android-armv7
+          - arch: x86_64
+            artifact: Schutz360-Android-x86_64
+    env:
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: aeaac5cac621712353f8f2b277c893c7c4d4a79c
+      RUN_ID: "48058206080"
+      ARCH: ${{ matrix.arch }}
+      ARTIFACT: ${{ matrix.artifact }}
+    steps:
+      - name: Fetch verified original v1.0.0 APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/v1.0.0" --jq .sha)" = "$SOURCE_SHA"
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$SOURCE_SHA" '.head_sha == $sha and .conclusion == "success" and .event == "workflow_dispatch"' >/dev/null
+          mkdir -p original
+          gh run download "$RUN_ID" --repo "$GH_REPO" --name "$ARTIFACT" --dir original
+          test -s "original/Schutz360-Support-android-$ARCH-test.apk"
+
+      - name: Sign with permanent Schutz360 Android key
+        shell: bash
+        env:
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+          ANDROID_ALIAS: ${{ secrets.ANDROID_ALIAS }}
+          ANDROID_KEY_STORE_PASSWORD: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in ANDROID_SIGNING_KEY ANDROID_ALIAS ANDROID_KEY_STORE_PASSWORD ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required signing secret: $name"
+              exit 1
+            fi
+          done
+          KEYSTORE="$(mktemp "$RUNNER_TEMP/schutz360-key.XXXXXX")"
+          trap 'rm -f "$KEYSTORE"' EXIT
+          printf '%s' "$ANDROID_SIGNING_KEY" | base64 --decode > "$KEYSTORE"
+          unset ANDROID_SIGNING_KEY
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER=$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -x "$APKSIGNER"
+          mkdir -p dist
+          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias "$ANDROID_ALIAS" \
+            --ks-pass env:ANDROID_KEY_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out "dist/Schutz360-Support-android-$ARCH.apk" \
+            "original/Schutz360-Support-android-$ARCH-test.apk"
+          "$APKSIGNER" verify --verbose --print-certs "dist/Schutz360-Support-android-$ARCH.apk"
+          printf '%s\n' "$SOURCE_SHA" > dist/source-commit.txt
+
+      - name: Upload signed Android APK for testing
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Schutz360-Android-signed-${{ matrix.arch }}
+          path: |
+            dist/*.apk
+            dist/source-commit.txt
+          if-no-files-found: error
