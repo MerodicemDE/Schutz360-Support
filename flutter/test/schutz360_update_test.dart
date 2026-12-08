@@ -21,4 +21,17 @@ void main() {
     expect(schutz360ReadLatestTag({...release, 'prerelease': true}, 'v1.2.0'), isNull);
     expect(schutz360ReadLatestTag({...release, 'html_url': 'https://example.com'}, 'v1.2.0'), isNull);
   });
+  test('only accepts uploaded official platform assets', () {
+    const name = 'Schutz360-Support.exe';
+    final asset = <String, dynamic>{
+      'name': name,
+      'state': 'uploaded',
+      'size': 100,
+      'browser_download_url': 'https://github.com/MerodicemDE/Schutz360-Support/releases/download/v1.3.0/Schutz360-Support.exe',
+    };
+    expect(schutz360ReleaseAssets({'assets': [asset]}, 'v1.3.0'), {name});
+    expect(schutz360ReleaseAssets({'assets': [{...asset, 'size': 0}]}, 'v1.3.0'), isEmpty);
+    expect(schutz360ReleaseAssets({'assets': [{...asset, 'browser_download_url': 'https://example.com/a.exe'}]}, 'v1.3.0'), isEmpty);
+    expect(schutz360ReleaseAssets({'assets': [{...asset, 'name': 'other.exe'}]}, 'v1.3.0'), isEmpty);
+  });
 }
