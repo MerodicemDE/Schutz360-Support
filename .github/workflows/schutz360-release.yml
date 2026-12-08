@@ -78,6 +78,24 @@ jobs:
               android-x86_64) workflow=schutz360-android.yml; artifact=Schutz360-Android-x86_64; file=Schutz360-Support-android-x86_64.apk; job='build rustdesk android apk x86_64-linux-android' ;;
               *) echo "::error::Unknown platform"; exit 1 ;;
             esac
+            # Recovery workflows explicitly rebuild/sign the fixed v1.0.0 source.
+            # Their workflow-definition commits are newer than the release source.
+            recovery=false
+            if [[ "$SHA" == aeaac5cac621712353f8f2b277c893c7c4d4a79c ]]; then
+              case "$platform" in
+                macos-arm64)
+                  workflow=schutz360-macos-arm64-recovery.yml
+                  recovery=true
+                  ;;
+                android-arm64|android-armv7|android-x86_64)
+                  workflow=schutz360-android-sign-v1.yml
+                  arch="${platform#android-}"
+                  job="sign-android-$arch"
+                  artifact="Schutz360-Android-signed-$arch"
+                  recovery=true
+                  ;;
+              esac
+            fi
             [[ -z "${seen[$platform]:-}" ]] || continue
             seen[$platform]=1
             if jq -e --arg file "$file" '.assets[] | select(.name == $file)' release.json >/dev/null; then
@@ -85,7 +103,11 @@ jobs:
               continue
             fi
             # Include active runs: successful architecture jobs can already have uploaded artifacts.
-            runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --commit "$SHA" --event workflow_dispatch --limit 50 --json databaseId,headSha,conclusion)
+            if [[ "$recovery" == true ]]; then
+              runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --branch master --limit 50 --json databaseId,headSha,conclusion)
+            else
+              runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --commit "$SHA" --event workflow_dispatch --limit 50 --json databaseId,headSha,conclusion)
+            fi
             run=""
             while IFS= read -r candidate; do
               [[ "$candidate" =~ ^[0-9]+$ ]] || continue
@@ -98,7 +120,7 @@ jobs:
                 run="$candidate"
                 break
               fi
-            done < <(jq -r --arg sha "$SHA" '.[] | select(.headSha == $sha) | .databaseId' <<< "$runs")
+            done < <(jq -r --arg sha "$SHA" --arg recovery "$recovery" '.[] | select($recovery == "true" or .headSha == $sha) | .databaseId' <<< "$runs")
             if [[ -z "$run" ]]; then
               echo "::warning::No successful matching artifact for $platform"
               echo "| $platform | - | $file | No successful architecture job and artifact for release commit |" >> "$GITHUB_STEP_SUMMARY"
@@ -106,6 +128,13 @@ jobs:
             fi
             mkdir -p "dist/$platform"
             gh run download "$run" --repo "$GH_REPO" --name "$artifact" --dir "dist/$platform"
+            if [[ "$recovery" == true ]]; then
+              manifest="dist/$platform/source-commit.txt"
+              if [[ ! -f "$manifest" || -L "$manifest" ]] || [[ "$(cat "$manifest")" != "$SHA" ]]; then
+                echo "::error::Recovery source commit mismatch for $platform"
+                exit 1
+              fi
+            fi
             target="dist/$platform/$file"
             if [[ ! -f "$target" || ! -s "$target" || -L "$target" ]]; then
               echo "::warning::Expected release file unavailable for $platform (test files are not eligible)"
