@@ -1,6 +1,10 @@
 name: Schutz360 macOS ARM64 recovery v1.0.0
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/schutz360-macos-arm64-recovery.yml'
 permissions:
   contents: read
   actions: read
