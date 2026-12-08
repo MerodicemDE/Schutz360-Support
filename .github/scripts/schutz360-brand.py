@@ -10,21 +10,26 @@ host, key = os.environ["SCHUTZ_HOST"].strip(), os.environ["SCHUTZ_KEY"].strip()
 if host != "support.schutz360.de" or len(base64.b64decode(key, validate=True)) != 32:
     raise SystemExit("Invalid or missing server configuration")
 logo_path = root / "branding/Schutz360_Logo_600.png"
+expected = "5835ee0377af90db536ceb35f643354c6360ea0d1a8d249a644328a2e0ac7671"
 if logo_path.exists():
     raw = logo_path.read_bytes()
 else:
-    url = "https://schutz360.de/wp-content/uploads/2024/03/Schutz360_Logo_600.png"
-    req = urllib.request.Request(url, headers={"User-Agent": "Schutz360 build/1.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        if not resp.geturl().startswith("https://schutz360.de/"):
-            raise SystemExit("Unexpected logo redirect")
-        raw = resp.read(8 * 1024 * 1024 + 1)
-if len(raw) > 8 * 1024 * 1024:
-    raise SystemExit("Logo too large")
-digest = hashlib.sha256(raw).hexdigest()
-expected = os.environ.get("SCHUTZ_LOGO_SHA256", "").strip()
-if expected and digest.lower() != expected.lower():
+    raw = None
+    for url in ("https://support.schutz360.de/logo.png", "https://schutz360.de/wp-content/uploads/2024/03/Schutz360_Logo_600.png"):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Schutz360 build/1.0"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                candidate = resp.read(8 * 1024 * 1024 + 1)
+            if hashlib.sha256(candidate).hexdigest() == expected:
+                raw = candidate
+                break
+        except Exception as e:
+            print("Logo source unavailable:", type(e).__name__)
+    if raw is None:
+        raise SystemExit("Upload the original logo to branding/Schutz360_Logo_600.png; no matching PNG found")
+if len(raw) > 8 * 1024 * 1024 or hashlib.sha256(raw).hexdigest() != expected:
     raise SystemExit("Logo SHA256 mismatch")
+digest = expected
 Image.MAX_IMAGE_PIXELS = 16_000_000
 with Image.open(io.BytesIO(raw)) as im:
     if im.format != "PNG":
