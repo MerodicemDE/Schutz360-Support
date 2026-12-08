@@ -368,8 +368,8 @@ jobs:
             x86_64) ARCH=x86_64 ;;
             *) exit 1 ;;
           esac
-          xcrun lipo -verify_arch "$ARCH" "$APP/Contents/MacOS/$EXE"
-          xcrun lipo -verify_arch "$ARCH" "$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS"
+          xcrun lipo "$APP/Contents/MacOS/$EXE" -verify_arch "$ARCH"
+          xcrun lipo "$APP/Contents/Frameworks/FlutterMacOS.framework/FlutterMacOS" -verify_arch "$ARCH"
           python3 .github/scripts/schutz360-sign-macos.py "$APP"
 
       - name: create unsigned dmg
