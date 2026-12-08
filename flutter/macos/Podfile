@@ -34,17 +34,17 @@ target 'Runner' do
 end
 
 post_install do |installer|
+  minimum = ENV['SCHUTZ_MIN_MACOS']
+  clamp_target = lambda do |config|
+    next unless minimum
+    current = config.build_settings['MACOSX_DEPLOYMENT_TARGET'].to_s
+    if !current.match?(/\A\d+(?:\.\d+)*\z/) || Gem::Version.new(current) < Gem::Version.new(minimum)
+      config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = minimum
+    end
+  end
+  installer.pods_project.build_configurations.each { |config| clamp_target.call(config) }
   installer.pods_project.targets.each do |target|
     flutter_additional_macos_build_settings(target)
-    # Recent Xcode SDKs reject legacy deployment targets in third-party pods.
-    if ENV['SCHUTZ_MIN_MACOS']
-      target.build_configurations.each do |config|
-        minimum = Gem::Version.new(ENV['SCHUTZ_MIN_MACOS'])
-        current = config.build_settings['MACOSX_DEPLOYMENT_TARGET']
-        if current.nil? || current.match?(/\A\d+(\.\d+)*\z/) && Gem::Version.new(current) < minimum
-          config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = minimum.to_s
-        end
-      end
-    end
+    target.build_configurations.each { |config| clamp_target.call(config) }
   end
 end
