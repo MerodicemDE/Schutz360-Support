@@ -5018,6 +5018,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn branded_install_renames_runner_before_service_setup() {
+        let app = crate::get_app_name();
+        let path = r"C:\Program Files\test\Schutz360";
+        let src = format!(r"C:\Temp\{}-payload.exe", app);
+        let cmd = rename_exe_cmd(&src, path).unwrap();
+        assert!(cmd.contains(&format!(r#""{}\{}-payload.exe""#, path, app)));
+        assert!(cmd.contains(&format!(r#""{}\{}.exe""#, path, app)));
+        assert!(cmd.contains("|| exit /b 2"));
+        let already_named = format!(r"C:\Temp\{}.exe", app.to_lowercase());
+        assert!(rename_exe_cmd(&already_named, path).unwrap().is_empty());
+    }
+
+    #[test]
     fn vbs_files_use_utf16le_with_bom_and_crlf() {
         const EXPECTED: &[u8] = &[0xFF, 0xFE, b'a', 0, b'\r', 0, b'\n', 0, b'b', 0];
         let tip = format!("vbs_encoding_{}", uuid::Uuid::new_v4().simple());
