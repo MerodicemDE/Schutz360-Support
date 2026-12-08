@@ -3773,30 +3773,52 @@ Color? disabledTextColor(BuildContext context, bool enabled) {
 // The fork's legal notices are available under Settings > About.
 Widget loadPowered(BuildContext context) => const SizedBox.shrink();
 
+const schutz360ReleaseVersion = 'development';
 const schutz360SourceUrl =
     'https://github.com/MerodicemDE/Schutz360-Support';
 const schutz360LicenseUrl =
     'https://github.com/MerodicemDE/Schutz360-Support/blob/master/LICENCE';
 
 Widget schutz360LegalNotice(BuildContext context) {
+  final de = Localizations.localeOf(context).languageCode == 'de';
   final link = TextStyle(decoration: TextDecoration.underline,
       color: Theme.of(context).colorScheme.primary);
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     mainAxisSize: MainAxisSize.min,
     children: [
-      const Text('Based on RustDesk. Copyright © Purslane Tech Pte. Ltd. and contributors.'),
+      Text(de
+          ? 'Basierend auf RustDesk. Copyright © Purslane Tech Pte. Ltd. und Mitwirkende.'
+          : 'Based on RustDesk. Copyright © Purslane Tech Pte. Ltd. and contributors.'),
       const SizedBox(height: 8),
-      const Text('Modified by Schutz360, December 2026. GNU AGPL v3. '
-          'You may redistribute and modify this software under the AGPL v3. '
-          'Provided without warranty, to the extent permitted by law.'),
+      Text(de
+          ? 'Geändert durch Schutz360, Dezember 2026. GNU AGPL v3. Weitergabe und Änderungen gemäß AGPL v3 erlaubt. Ohne Gewährleistung, soweit gesetzlich zulässig.'
+          : 'Modified by Schutz360, December 2026. GNU AGPL v3. Redistribution and modification permitted under the AGPL v3. Without warranty to the extent permitted by law.'),
       TextButton(
-        onPressed: () => launchUrl(Uri.parse(schutz360LicenseUrl)),
-        child: Text('GNU AGPL v3 — License', style: link),
+        onPressed: () async {
+          final license = await rootBundle.loadString('assets/AGPL-3.0.txt');
+          if (!context.mounted) return;
+          await showDialog<void>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('GNU AGPL v3'),
+              content: SizedBox(width: 560, child: SingleChildScrollView(
+                child: SelectableText(license),
+              )),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(context),
+                  child: Text(translate('Close'))),
+              ],
+            ),
+          );
+        },
+        child: Text(de ? 'Lizenztext (AGPL v3)' : 'License (AGPL v3)', style: link),
       ),
       TextButton(
-        onPressed: () => launchUrl(Uri.parse(schutz360SourceUrl)),
-        child: Text('Corresponding source code / Quellcode', style: link),
+        onPressed: () => launchUrl(Uri.parse(
+          schutz360ReleaseVersion == 'development' ? schutz360SourceUrl :
+          '$schutz360SourceUrl/tree/$schutz360ReleaseVersion')),
+        child: Text(de ? 'Quellcode' : 'Corresponding source code', style: link),
       ),
     ],
   );
