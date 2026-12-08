@@ -1,0 +1,41 @@
+name: Schutz360 rollback to v1.0.0
+on:
+  push:
+    branches: [master]
+    paths:
+      - '.github/workflows/schutz360-rollback-v1.0.0.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: schutz360-release
+  cancel-in-progress: false
+jobs:
+  rollback:
+    if: github.repository == 'MerodicemDE/Schutz360-Support' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Restore previous public release and withdraw faulty update
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/commits/v1.0.0" --jq .sha)" = aeaac5cac621712353f8f2b277c893c7c4d4a79c
+          gh release view v1.0.0 --json isDraft,isPrerelease,assets > stable.json
+          jq -e '.isDraft == false and .isPrerelease == false' stable.json
+          for file in Schutz360-Support.exe Schutz360-Support-arm64.exe Schutz360-Support-linux-x64.deb Schutz360-Support-linux-arm64.deb Schutz360-Support-macos-arm64.dmg Schutz360-Support-macos-x64.dmg Schutz360-Support-android-arm64.apk Schutz360-Support-android-armv7.apk Schutz360-Support-android-x86_64.apk; do
+            jq -e --arg file "$file" '.assets[] | select(.name == $file and .size > 0 and .state == "uploaded")' stable.json >/dev/null
+          done
+          gh release view v1.1.1 --json isDraft,isPrerelease,body > faulty.json
+          jq -r .body faulty.json > notes.md
+          if ! grep -Fq 'WITHDRAWN FROM STABLE DISTRIBUTION' notes.md; then
+            { printf '**WITHDRAWN FROM STABLE DISTRIBUTION:** Windows installation and macOS startup issues reported. Do not deploy this version. Use v1.0.0 until a corrected release is verified.\n\n'; cat notes.md; } > withdrawn.md
+          else
+            cp notes.md withdrawn.md
+          fi
+          gh release edit v1.1.1 --prerelease=true --latest=false --notes-file withdrawn.md
+          gh release edit v1.0.0 --latest
+          test "$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" = v1.0.0
+          gh api "repos/$GH_REPO/releases/latest" --jq '{tag_name,draft,prerelease,assets:[.assets[].name]}'
