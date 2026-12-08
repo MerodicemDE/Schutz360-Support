@@ -1,0 +1,124 @@
+name: Schutz360 Release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+        type: string
+      platforms:
+        description: "Comma-separated tested platforms; see workflow summary"
+        required: true
+        default: "windows-x64,windows-arm64,linux-x64,linux-arm64"
+        type: string
+      mode:
+        description: "Preview or upload approved builds to the selected release"
+        required: true
+        default: preview
+        type: choice
+        options:
+          - preview
+          - upload-approved
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: schutz360-release
+  cancel-in-progress: false
+jobs:
+  collect:
+    if: github.repository == 'MerodicemDE/Schutz360-Support' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      PLATFORMS: ${{ inputs.platforms }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - name: Collect matching successful builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || { echo "::error::Invalid release tag"; exit 1; }
+          gh release view "$TAG" --repo "$GH_REPO" --json tagName,isDraft,isPrerelease,assets > release.json
+          SHA=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          echo "Release $TAG refers to $SHA"
+          echo "### Release $TAG" >> "$GITHUB_STEP_SUMMARY"
+          echo "Source commit: $SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "Mode: $MODE" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Supported platforms: windows-x64, windows-arm64, linux-x64, linux-arm64, macos-x64, macos-arm64, android-arm64, android-armv7, android-x86_64." >> "$GITHUB_STEP_SUMMARY"
+          echo "Only approve builds after testing. Windows builds may be unsigned, macOS builds may not be notarized. Debug-signed Android APKs are excluded." >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Platform | Run | File | Result |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          declare -A seen
+          declare -a files=()
+          mkdir -p dist
+          IFS=',' read -r -a platforms <<< "$PLATFORMS"
+          if [[ "${#platforms[@]}" -eq 0 ]]; then exit 1; fi
+          for platform in "${platforms[@]}"; do
+            platform=$(printf '%s' "$platform" | tr -d '[:space:]')
+            case "$platform" in
+              windows-x64) workflow=schutz360-windows-branded.yml; artifact=Schutz360-Support-Windows-x64; file=Schutz360-Support.exe ;;
+              windows-arm64) workflow=schutz360-windows-arm64.yml; artifact=Schutz360-Support-Windows-arm64; file=Schutz360-Support-arm64.exe ;;
+              linux-x64) workflow=schutz360-linux.yml; artifact=Schutz360-Linux-x86_64; file=Schutz360-Support-linux-x64.deb ;;
+              linux-arm64) workflow=schutz360-linux.yml; artifact=Schutz360-Linux-aarch64; file=Schutz360-Support-linux-arm64.deb ;;
+              macos-x64) workflow=schutz360-macos.yml; artifact=Schutz360-macOS-x86_64-not-notarized; file=Schutz360-Support-macos-x64.dmg ;;
+              macos-arm64) workflow=schutz360-macos.yml; artifact=Schutz360-macOS-aarch64-not-notarized; file=Schutz360-Support-macos-arm64.dmg ;;
+              android-arm64) workflow=schutz360-android.yml; artifact=Schutz360-Android-aarch64; file=Schutz360-Support-android-arm64.apk ;;
+              android-armv7) workflow=schutz360-android.yml; artifact=Schutz360-Android-armv7; file=Schutz360-Support-android-armv7.apk ;;
+              android-x86_64) workflow=schutz360-android.yml; artifact=Schutz360-Android-x86_64; file=Schutz360-Support-android-x86_64.apk ;;
+              *) echo "::error::Unknown platform"; exit 1 ;;
+            esac
+            [[ -z "${seen[$platform]:-}" ]] || continue
+            seen[$platform]=1
+            if jq -e --arg file "$file" '.assets[] | select(.name == $file)' release.json >/dev/null; then
+              echo "| $platform | - | $file | Existing asset retained |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            runs=$(gh run list --repo "$GH_REPO" --workflow "$workflow" --commit "$SHA" --status success --event workflow_dispatch --limit 50 --json databaseId,headSha,conclusion)
+            run=""
+            while IFS= read -r candidate; do
+              [[ "$candidate" =~ ^[0-9]+$ ]] || continue
+              artifacts=$(gh api "repos/$GH_REPO/actions/runs/$candidate/artifacts?per_page=100")
+              if jq -e --arg name "$artifact" '.artifacts[] | select(.name == $name and .expired == false)' <<< "$artifacts" >/dev/null; then
+                run="$candidate"
+                break
+              fi
+            done < <(jq -r --arg sha "$SHA" '.[] | select(.headSha == $sha and .conclusion == "success") | .databaseId' <<< "$runs")
+            if [[ -z "$run" ]]; then
+              echo "::warning::No successful matching artifact for $platform"
+              echo "| $platform | - | $file | No successful artifact for release commit |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            mkdir -p "dist/$platform"
+            gh run download "$run" --repo "$GH_REPO" --name "$artifact" --dir "dist/$platform"
+            target="dist/$platform/$file"
+            if [[ ! -f "$target" || ! -s "$target" || -L "$target" ]]; then
+              echo "::warning::Expected release file unavailable for $platform (test files are not eligible)"
+              echo "| $platform | $run | $file | Expected release file unavailable |" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            files+=("$target")
+            echo "| $platform | $run | $file | Ready |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          if [[ "${#files[@]}" -eq 0 ]]; then
+            echo "No new eligible files; nothing was uploaded."
+            echo "No new eligible files." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$MODE" == upload-approved ]]; then exit 1; fi
+            exit 0
+          fi
+          if [[ "$MODE" == upload-approved ]]; then
+            gh release upload "$TAG" "${files[@]}" --repo "$GH_REPO"
+            echo "Approved files uploaded to the existing release." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Preview only; no release files were changed." >> "$GITHUB_STEP_SUMMARY"
+          fi
