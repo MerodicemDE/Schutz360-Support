@@ -1,6 +1,10 @@
 name: Schutz360 Android
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/schutz360-release-version'
 permissions:
   contents: read
 env:
@@ -424,6 +428,9 @@ jobs:
           arch=${{ matrix.job.arch }}
           if [ "$arch" = aarch64 ]; then arch=arm64; fi
           cp "$APK" "dist/Schutz360-Support-android-$arch.apk"
+          APKSIGNER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "dist/Schutz360-Support-android-$arch.apk"
 
       - name: Collect debug-signed APK for testing only
         if: env.ANDROID_SIGNING_KEY == null
