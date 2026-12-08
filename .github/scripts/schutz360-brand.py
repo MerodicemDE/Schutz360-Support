@@ -72,6 +72,7 @@ replace(r'^\s*pub static ref DEFAULT_SETTINGS: RwLock<HashMap<String, String>> =
 p.write_text(s, encoding="utf-8")
 
 # Shared Flutter resources (pubspec includes assets/).
+Path("flutter/assets/AGPL-3.0.txt").write_bytes(Path("LICENCE").read_bytes())
 for name in ("logo.png", "logo_light.png", "logo_dark.png"):
     # Preserve the original PNG alpha channel; no rectangular white background.
     # Dark theme uses a light neutral variant of the black artwork, preserving red.
@@ -115,7 +116,7 @@ for folder in [Path("flutter/macos"),Path("flutter/ios")]:
 for file in Path("flutter/android/app/src/main/res").glob("mipmap*/ic_launcher*.png"):
     with Image.open(file) as old:
         size=old.size
-    square(max(size),opaque=True).resize(size,Image.Resampling.LANCZOS).save(file,"PNG")
+    square(max(size),opaque=False).resize(size,Image.Resampling.LANCZOS).save(file,"PNG")
 # Use the already replaced legacy launcher icons rather than upstream adaptive artwork.
 for file in Path("flutter/android/app/src/main/res").glob("mipmap*/ic_launcher*.xml"):
     if file.parent.name.startswith("mipmap-anydpi"):
@@ -135,4 +136,15 @@ if p.exists():
     p.write_text(s,encoding="utf-8")
 # Preserve internal bundle identifier and executable/service names for compatibility.
 # Visible display names are independent of those internal paths.
+marker = Path(".github/schutz360-release-version")
+if marker.is_file():
+    version = marker.read_text().strip()
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise SystemExit("Invalid Schutz360 release marker")
+    common = Path("flutter/lib/common.dart")
+    code = common.read_text(encoding="utf-8")
+    code, count = re.subn(r"const schutz360ReleaseVersion = '[^']+';", "const schutz360ReleaseVersion = '" + version + "';", code)
+    if count != 1:
+        raise SystemExit("Missing Schutz360 release version declaration")
+    common.write_text(code, encoding="utf-8")
 print("Schutz360 defaults and transparent branding applied")
