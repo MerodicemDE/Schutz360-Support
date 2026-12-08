@@ -3770,28 +3770,36 @@ Color? disabledTextColor(BuildContext context, bool enabled) {
       : Theme.of(context).textTheme.titleLarge?.color?.withOpacity(0.6);
 }
 
-Widget loadPowered(BuildContext context) {
-  if (bind.mainGetBuildinOption(key: "hide-powered-by-me") == 'Y') {
-    return SizedBox.shrink();
-  }
-  return MouseRegion(
-    cursor: SystemMouseCursors.click,
-    child: GestureDetector(
-      onTap: () {
-        launchUrl(Uri.parse('https://rustdesk.com'));
-      },
-      child: Opacity(
-          opacity: 0.5,
-          child: Text(
-            translate("powered_by_me"),
-            overflow: TextOverflow.clip,
-            style: Theme.of(context)
-                .textTheme
-                .bodySmall
-                ?.copyWith(fontSize: 9, decoration: TextDecoration.underline),
-          )),
-    ),
-  ).marginOnly(top: 6);
+// The fork's legal notices are available under Settings > About.
+Widget loadPowered(BuildContext context) => const SizedBox.shrink();
+
+const schutz360SourceUrl =
+    'https://github.com/MerodicemDE/Schutz360-Support';
+const schutz360LicenseUrl =
+    'https://github.com/MerodicemDE/Schutz360-Support/blob/master/LICENCE';
+
+Widget schutz360LegalNotice(BuildContext context) {
+  final link = TextStyle(decoration: TextDecoration.underline,
+      color: Theme.of(context).colorScheme.primary);
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const Text('Based on RustDesk. Copyright © Purslane Tech Pte. Ltd. and contributors.'),
+      const SizedBox(height: 8),
+      const Text('Modified by Schutz360, December 2026. GNU AGPL v3. '
+          'You may redistribute and modify this software under the AGPL v3. '
+          'Provided without warranty, to the extent permitted by law.'),
+      TextButton(
+        onPressed: () => launchUrl(Uri.parse(schutz360LicenseUrl)),
+        child: Text('GNU AGPL v3 — License', style: link),
+      ),
+      TextButton(
+        onPressed: () => launchUrl(Uri.parse(schutz360SourceUrl)),
+        child: Text('Corresponding source code / Quellcode', style: link),
+      ),
+    ],
+  );
 }
 
 const _kDefaultLogoAsset = 'assets/logo.png';
