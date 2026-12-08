@@ -1,6 +1,10 @@
 name: Schutz360 Windows branded
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/schutz360-release-version'
 permissions:
   contents: read
 env:
