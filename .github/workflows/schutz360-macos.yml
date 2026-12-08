@@ -1,6 +1,10 @@
 name: Schutz360 macOS
 on:
   workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - '.github/schutz360-release-version'
 permissions:
   contents: read
 env:
@@ -330,6 +334,7 @@ jobs:
             sed -i -e "s/platform :osx, '.*'/platform :osx, '${MIN_MACOS_VERSION}'/" flutter/macos/Podfile
             sed -i -e "s/osx_minimum_system_version = \"[0-9]*.[0-9]*\"/osx_minimum_system_version = \"${MIN_MACOS_VERSION}\"/" Cargo.toml
             sed -i -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN_MACOS_VERSION};/" flutter/macos/Runner.xcodeproj/project.pbxproj
+            export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS_VERSION" SCHUTZ_MIN_MACOS="$MIN_MACOS_VERSION"
             echo "MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS_VERSION}" >> "$GITHUB_ENV"
           fi
           ./build.py --flutter --hwcodec --unix-file-copy-paste ${{ matrix.job.extra-build-args }}
@@ -352,13 +357,28 @@ jobs:
           # Opt-in, and its macOS tests run nowhere else.
           cargo test --locked --release -p clipboard --features unix-file-copy-paste
 
+      - name: Verify native app and sign all frameworks inside-out
+        shell: bash
+        run: |
+          APP=flutter/build/macos/Build/Products/Release/Schutz360.app
+          test -d "$APP"
+          EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          case "${{ matrix.job.arch }}" in
+            aarch64) ARCH=arm64 ;;
+            x86_64) ARCH=x86_64 ;;
+            *) exit 1 ;;
+          esac
+          xcrun lipo -verify_arch "$ARCH" "$APP/Contents/MacOS/$EXE"
+          xcrun lipo -verify_arch "$ARCH" "$APP/Contents/Frameworks/FlutterMacOS.framework/Versions/A/FlutterMacOS"
+          python3 .github/scripts/schutz360-sign-macos.py "$APP"
+
       - name: create unsigned dmg
         if: env.UPLOAD_ARTIFACT == 'true'
         run: |
           CREATE_DMG="$(command -v create-dmg)"
           CREATE_DMG="$(readlink -f "$CREATE_DMG")"
           sed -i -e 's/MAXIMUM_UNMOUNTING_ATTEMPTS=3/MAXIMUM_UNMOUNTING_ATTEMPTS=7/' "$CREATE_DMG"
-          create-dmg --icon "RustDesk.app" 200 190 --hide-extension "RustDesk.app" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg ./flutter/build/macos/Build/Products/Release/RustDesk.app
+          create-dmg --icon "Schutz360.app" 200 190 --hide-extension "Schutz360.app" --window-size 800 400 --app-drop-link 600 185 rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg ./flutter/build/macos/Build/Products/Release/Schutz360.app
 
       - name: Upload unsigned macOS app
         if: env.UPLOAD_ARTIFACT == 'true'
