@@ -44,7 +44,7 @@ logo_path.write_bytes(raw)
 print("Schutz360 logo SHA256:", digest)
 
 def square(size, opaque=False):
-    bg = Image.new("RGBA", (size, size), (255,255,255,255))
+    bg = Image.new("RGBA", (size, size), (255,255,255,255) if opaque else (0,0,0,0))
     mark = ImageOps.contain(logo, (max(1,int(size*.9)),)*2, Image.Resampling.LANCZOS)
     bg.alpha_composite(mark, ((size-mark.width)//2,(size-mark.height)//2))
     return bg.convert("RGB") if opaque else bg
@@ -73,9 +73,20 @@ p.write_text(s, encoding="utf-8")
 
 # Shared Flutter resources (pubspec includes assets/).
 for name in ("logo.png", "logo_light.png", "logo_dark.png"):
-    # White background gives the original logo legibility in both themes.
-    mark = ImageOps.contain(logo,(580,180),Image.Resampling.LANCZOS)
-    canvas = Image.new("RGBA",(mark.width+20,mark.height+20),(255,255,255,255))
+    # Preserve the original PNG alpha channel; no rectangular white background.
+    # Dark theme uses a light neutral variant of the black artwork, preserving red.
+    artwork = logo.copy()
+    if name == "logo_dark.png":
+        pixels = []
+        for r, g, b, a in artwork.getdata():
+            if a and max(r, g, b) - min(r, g, b) <= 35:
+                light = max(215, 255 - max(r, g, b))
+                pixels.append((light, light, light, a))
+            else:
+                pixels.append((r, g, b, a))
+        artwork.putdata(pixels)
+    mark = ImageOps.contain(artwork,(580,180),Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA",(mark.width+20,mark.height+20),(0,0,0,0))
     canvas.alpha_composite(mark,(10,10))
     canvas.save(Path("flutter/assets")/name)
 square(256).save("flutter/assets/icon.png")
@@ -122,4 +133,6 @@ if p.exists():
     if "<key>CFBundleDisplayName</key>" not in s:
         s=s.replace("<key>CFBundleName</key>","<key>CFBundleDisplayName</key>\n\t<string>Schutz360</string>\n\t<key>CFBundleName</key>",1)
     p.write_text(s,encoding="utf-8")
-print("Schutz360 defaults and branding applied")
+# Preserve internal bundle identifier and executable/service names for compatibility.
+# Visible display names are independent of those internal paths.
+print("Schutz360 defaults and transparent branding applied")
