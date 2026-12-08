@@ -356,6 +356,13 @@ jobs:
               Write-Host "Ingore the printer driver error."
           }
 
+      - name: Check branded installer regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          FEATURES=$(python3 ./build.py --portable --flutter --skip-portable-pack --hwcodec ${{ matrix.job.build-args }} --print-features)
+          cargo test --locked --release --lib --features "$FEATURES" branded_install_renames_runner_before_service_setup
+
       - name: Run the Rust tests
         # x86_64 only: the tests are the same code on arm64, and that runner is the slow one.
         if: ${{ !true && matrix.job.arch == 'x86_64' }}
