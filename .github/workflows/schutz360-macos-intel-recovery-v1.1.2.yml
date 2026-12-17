@@ -72,6 +72,7 @@ jobs:
   build-for-macOS:
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 110
     if: github.repository == 'MerodicemDE/Schutz360-Support' && github.ref == 'refs/heads/master'
     strategy:
       fail-fast: false
@@ -153,17 +154,47 @@ jobs:
           mv apple-codesign-0.22.0-macos-universal/rcodesign /usr/local/bin
           popd
 
-      - name: Install build runtime
+      - name: Use preinstalled Xcode build runtime
+        shell: bash
+        timeout-minutes: 10
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
         run: |
-          brew install llvm create-dmg
-          # pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner
-          if command -v pkg-config &>/dev/null; then
-              echo "pkg-config is already installed"
-          else
-              brew install pkg-config
+          set -euo pipefail
+          echo "Xcode tools:"
+          xcode-select -p
+          xcrun clang --version
+          xcrun swift --version
+          clang_bin="$(xcrun --find clang)"
+          clang_lib="$(dirname "$(dirname "$clang_bin")")/lib"
+          if ! test -f "$clang_lib/libclang.dylib"; then
+            # Reuse an installed LLVM formula if the active Xcode lacks libclang.
+            for formula in llvm llvm@22 llvm@21 llvm@20 llvm@19 llvm@18 llvm@17; do
+              if prefix="$(brew --prefix "$formula" 2>/dev/null)" && test -f "$prefix/lib/libclang.dylib"; then
+                clang_lib="$prefix/lib"
+                break
+              fi
+            done
           fi
+          if ! test -f "$clang_lib/libclang.dylib"; then
+            echo "No preinstalled libclang; trying a bottled LLVM with automatic updates disabled"
+            brew install --force-bottle llvm
+            clang_lib="$(brew --prefix llvm)/lib"
+          fi
+          test -f "$clang_lib/libclang.dylib" || { echo "::error::No usable libclang"; exit 1; }
+          echo "LIBCLANG_PATH=$clang_lib" >> "$GITHUB_ENV"
+          if ! command -v pkg-config >/dev/null 2>&1; then
+            # Only install the small pkg-config dependency, not LLVM or create-dmg.
+            brew install --force-bottle pkgconf
+          fi
+          pkg-config --version
+          command -v hdiutil
+          command -v codesign
 
       - name: Install NASM
+        timeout-minutes: 5
         run: |
           # Install NASM 2.16.x from official release.
           # Do NOT use `brew install nasm` which installs NASM 3.x.
@@ -214,6 +245,7 @@ jobs:
           bash .github/patches/apply_flutter_3.44_source_patches.sh
 
       - name: Get Flutter packages (lockfile enforced)
+        timeout-minutes: 10
         working-directory: flutter
         run: flutter pub get --enforce-lockfile
 
