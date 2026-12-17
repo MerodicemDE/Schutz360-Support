@@ -73,6 +73,7 @@ jobs:
     name: ${{ matrix.job.target }}
     if: github.repository == 'MerodicemDE/Schutz360-Support' && github.ref == 'refs/heads/master'
     runs-on: ${{ matrix.job.os }}
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -125,49 +126,54 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
-      - name: Install flutter
+      - name: Install verified Flutter SDK using native Windows tools
         id: flutter
-        # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.
-        # subosito only ships an x64 Windows SDK (Flutter's release manifest lists x64 only),
-        # so it installs x64 on both arches. The arm64 runner re-bootstraps Dart to arm64 in
-        # the next step.
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225  # v2.12.0; https://github.com/subosito/flutter-action/issues/277
-        with:
-          channel: "stable"
-          flutter-version: ${{ matrix.job.arch == 'aarch64' && env.FLUTTER_WINDOWS_ARM_VERSION || env.FLUTTER_VERSION }}
-          architecture: x64
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PROCESSOR_ARCHITECTURE -ne 'ARM64') { throw 'Expected a native Windows ARM64 runner' }
+          $version = $env:FLUTTER_WINDOWS_ARM_VERSION
+          $manifest = Invoke-RestMethod -Uri 'https://storage.googleapis.com/flutter_infra_release/releases/releases_windows.json' -TimeoutSec 60
+          $releases = @($manifest.releases | Where-Object { $_.channel -eq 'stable' -and $_.version -eq $version -and (!$_.dart_sdk_arch -or $_.dart_sdk_arch -eq 'x64') -and $_.archive -like 'stable/windows/*' })
+          if ($releases.Count -ne 1) { throw "Expected exactly one stable x64 Flutter archive for $version" }
+          $release = $releases[0]
+          if ($release.sha256 -notmatch '^[a-fA-F0-9]{64}$') { throw 'Missing Flutter SHA-256' }
+          $archive = Join-Path $env:RUNNER_TEMP 'schutz-flutter.zip'
+          $install = Join-Path $env:RUNNER_TEMP 'schutz-flutter-sdk'
+          New-Item -ItemType Directory -Path $install -Force | Out-Null
+          $uri = 'https://storage.googleapis.com/flutter_infra_release/releases/' + $release.archive
+          & curl.exe --fail --location --retry 3 --connect-timeout 30 --max-time 480 --output $archive $uri
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter SDK download failed' }
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ine $release.sha256) { throw 'Flutter SDK SHA-256 mismatch' }
+          # The newer Windows ARM64 image removed Git Bash unzip. Do not depend on it.
+          if (Get-Command tar.exe -ErrorAction SilentlyContinue) {
+            & tar.exe -xf $archive -C $install
+            if ($LASTEXITCODE -ne 0) { throw 'Flutter SDK extraction failed' }
+          } else {
+            Expand-Archive -LiteralPath $archive -DestinationPath $install -Force
+          }
+          $flutterRoot = Join-Path $install 'flutter'
+          if (!(Test-Path "$flutterRoot\bin\internal\update_dart_sdk.ps1") -or !(Test-Path "$flutterRoot\bin\flutter.bat")) { throw 'Incomplete Flutter SDK extraction' }
+          Remove-Item -LiteralPath $archive -Force
+          "FLUTTER_ROOT=$flutterRoot" >> $env:GITHUB_ENV
+          "PUB_CACHE=$env:RUNNER_TEMP\schutz-pub-cache" >> $env:GITHUB_ENV
+          "$flutterRoot\bin" >> $env:GITHUB_PATH
 
       - name: Force arm64 Dart SDK + engine
-        # The x64 SDK subosito installs bundles an x64 Dart with a matching engine-dart-sdk.stamp,
-        # so update_dart_sdk.ps1 short-circuits (stamp matches -> return) and keeps x64 Dart;
-        # `flutter build windows` then targets the Dart VM's arch = x64, even on this arm64 host.
-        # On this native-arm64 runner (PROCESSOR_ARCHITECTURE=ARM64), deleting the stamp and
-        # re-running update_dart_sdk.ps1 pulls the arm64 Dart (available since Flutter 3.44.0).
-        # https://github.com/flutter/flutter/issues/186730#issuecomment-4573214964
-        if: ${{ matrix.job.arch == 'aarch64' }}
+        shell: pwsh
+        timeout-minutes: 15
         run: |
-          $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}"
-          Write-Host "PROCESSOR_ARCHITECTURE=$env:PROCESSOR_ARCHITECTURE"
-          Write-Host "Flutter root: $flutterRoot"
+          $ErrorActionPreference = 'Stop'
+          $flutterRoot = $env:FLUTTER_ROOT
           Remove-Item -Force "$flutterRoot\bin\cache\engine-dart-sdk.stamp" -ErrorAction SilentlyContinue
           & "$flutterRoot\bin\internal\update_dart_sdk.ps1"
-          # Confirm the Dart we ended up with is arm64 ("on windows_arm64"); fail loudly if not.
-          $dartVer = & "$flutterRoot\bin\dart.bat" --version 2>&1 | Out-String
+          $dartVer = & "$flutterRoot\bin\cache\dart-sdk\bin\dart.exe" --version 2>&1 | Out-String
           Write-Host $dartVer
-          if ($dartVer -notmatch "windows_arm64") {
-            Write-Error "Expected an arm64 Dart SDK but got: $dartVer"
-            exit 1
-          }
+          if ($LASTEXITCODE -ne 0 -or $dartVer -notmatch 'windows_arm64') { throw "Expected native ARM64 Dart SDK, got: $dartVer" }
           & "$flutterRoot\bin\flutter.bat" precache --windows
-          # Fail fast if precache pulled the wrong-arch Windows engine: an arm64 Dart should
-          # fetch windows-arm64 engine artifacts. Bailing here saves the ~25min Rust build.
-          $engineDir = "$flutterRoot\bin\cache\artifacts\engine"
-          Write-Host "Engine artifacts present:"
-          Get-ChildItem $engineDir -Directory | Select-Object -ExpandProperty Name | Write-Host
-          if (-not (Test-Path "$engineDir\windows-arm64-release")) {
-            Write-Error "Expected windows-arm64-release engine artifacts but they are missing (wrong-arch SDK)."
-            exit 1
-          }
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter precache failed' }
+          if (!(Test-Path "$flutterRoot\bin\cache\artifacts\engine\windows-arm64-release")) { throw 'Native Windows ARM64 engine missing' }
 
       # https://github.com/flutter/flutter/issues/155685
       # x64 only: arm64 uses the stock native arm64 Windows engine, and the rustdesk/engine
